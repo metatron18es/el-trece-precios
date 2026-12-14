@@ -132,9 +132,7 @@ const DEFAULT_DATA = {
 
 // Rellena esto una sola vez tras desplegar en Vercel (ver README.md).
 const API_URL = "https://el-trece-precios.vercel.app/api/precios";
-// Opcional: si pusiste EDIT_PIN en Vercel, repite aquí el mismo valor.
-// Va escrito en el código, no se le pide nunca a quien usa la web.
-const EDIT_PIN = "";
+const VERIFY_PIN_URL = "https://el-trece-precios.vercel.app/api/verify-pin";
 
 const STORAGE_KEY = "elTrecePrecios";
 
@@ -187,7 +185,7 @@ async function pushToServer() {
   try {
     const r = await fetch(API_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-edit-pin": EDIT_PIN },
+      headers: { "Content-Type": "application/json", "x-edit-pin": localStorage.getItem(UNLOCK_KEY) || "" },
       body: JSON.stringify(state),
     });
     setStatus(r.ok ? "Guardado ✓" : "No se pudo guardar", r.ok ? "ok" : "error");
@@ -220,7 +218,7 @@ function renderColumn(elId, categories) {
     bar.className = "cat-bar";
     const nameSpan = document.createElement("span");
     nameSpan.textContent = name;
-    nameSpan.contentEditable = String(isUnlocked());
+    nameSpan.contentEditable = String(unlocked);
     nameSpan.style.outline = "none";
     nameSpan.addEventListener("blur", () => {
       state[elId === "col-left" ? "left" : "right"][catIdx][0] = nameSpan.textContent.trim();
@@ -250,7 +248,7 @@ function renderColumn(elId, categories) {
 
       const nameEl = document.createElement("span");
       nameEl.className = "item-name";
-      nameEl.contentEditable = String(isUnlocked());
+      nameEl.contentEditable = String(unlocked);
       nameEl.textContent = item[0];
       nameEl.addEventListener("blur", () => {
         state[elId === "col-left" ? "left" : "right"][catIdx][1][itemIdx][0] = nameEl.textContent.trim();
@@ -259,7 +257,7 @@ function renderColumn(elId, categories) {
 
       const priceEl = document.createElement("span");
       priceEl.className = "item-price";
-      priceEl.contentEditable = String(isUnlocked());
+      priceEl.contentEditable = String(unlocked);
       priceEl.textContent = item[1];
       priceEl.addEventListener("blur", () => {
         state[elId === "col-left" ? "left" : "right"][catIdx][1][itemIdx][1] = priceEl.textContent.trim();
@@ -313,24 +311,48 @@ function resetDefaults() {
 
 const UNLOCK_KEY = "elTreceUnlocked";
 
-function isUnlocked() {
-  return !EDIT_PIN || localStorage.getItem(UNLOCK_KEY) === "1";
+// La contraseña correcta nunca vive en este archivo: solo se comprueba en el
+// servidor (variable de entorno EDIT_PIN en Vercel, ver api/verify-pin.js).
+let pinRequired = false;
+let unlocked = false;
+
+async function checkPin(pinToTry) {
+  if (!serverConfigured()) return { required: false, ok: true };
+  try {
+    const r = await fetch(VERIFY_PIN_URL, {
+      headers: { "x-edit-pin": pinToTry || "" },
+      cache: "no-store",
+    });
+    return await r.json();
+  } catch (e) {
+    return { required: true, ok: false };
+  }
 }
 
-function updateLockUI() {
-  document.body.classList.toggle("unlocked", isUnlocked());
+async function refreshLockState() {
+  const saved = localStorage.getItem(UNLOCK_KEY) || "";
+  const result = await checkPin(saved);
+  pinRequired = result.required;
+  unlocked = result.ok;
+  if (pinRequired && !unlocked) localStorage.removeItem(UNLOCK_KEY);
+  renderLockUI();
+}
+
+function renderLockUI() {
+  document.body.classList.toggle("unlocked", unlocked);
   render();
   const el = document.getElementById("lock-controls");
   el.innerHTML = "";
 
-  if (isUnlocked()) {
-    if (EDIT_PIN) {
+  if (unlocked) {
+    if (pinRequired) {
       const lockBtn = document.createElement("button");
       lockBtn.className = "secondary";
       lockBtn.textContent = "🔒 Bloquear edición";
       lockBtn.onclick = () => {
         localStorage.removeItem(UNLOCK_KEY);
-        updateLockUI();
+        unlocked = false;
+        renderLockUI();
       };
       el.appendChild(lockBtn);
     }
@@ -343,12 +365,15 @@ function updateLockUI() {
     const unlockBtn = document.createElement("button");
     unlockBtn.className = "secondary";
     unlockBtn.textContent = "🔓 Desbloquear edición";
-    unlockBtn.onclick = () => {
+    unlockBtn.onclick = async () => {
       const pin = prompt("Contraseña para editar los precios:") || "";
-      if (pin === EDIT_PIN) {
-        localStorage.setItem(UNLOCK_KEY, "1");
-        updateLockUI();
-      } else if (pin) {
+      if (!pin) return;
+      const result = await checkPin(pin);
+      if (result.ok) {
+        localStorage.setItem(UNLOCK_KEY, pin);
+        unlocked = true;
+        renderLockUI();
+      } else {
         alert("Contraseña incorrecta.");
       }
     };
@@ -357,5 +382,5 @@ function updateLockUI() {
 }
 
 render();
-updateLockUI();
+refreshLockState();
 fetchFromServer();

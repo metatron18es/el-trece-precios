@@ -44,8 +44,9 @@ export default async function handler(req, res) {
   }
 
   if (req.method === "POST") {
-    // EDIT_PIN es opcional: si lo defines en Vercel, el front-end lo envía
-    // automáticamente (está escrito en index.html), sin pedírselo a nadie.
+    // EDIT_PIN es opcional. El valor correcto nunca está en el código del
+    // front-end: solo se compara aquí, en el servidor, contra lo que la
+    // persona ha escrito (ver api/verify-pin.js para la comprobación previa).
     if (EDIT_PIN && req.headers["x-edit-pin"] !== EDIT_PIN) {
       return res.status(401).json({ error: "PIN incorrecto." });
     }
